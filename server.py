@@ -446,7 +446,7 @@ def _route_compute(origin_str: str, dest_str: str, scenario: str, mode: str):
         edge_data = G_active.get_edge_data(u, v)
         if not edge_data:
             continue
-        d = list(edge_data.values())[0]
+        d = min(edge_data.values(), key=lambda e: e.get('travel_time', float('inf')))
 
         length      = d.get('length', 0)
         travel_time = d.get('travel_time', 0)

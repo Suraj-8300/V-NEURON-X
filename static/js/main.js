@@ -631,10 +631,10 @@ function drawRoute(data, originLabel, destLabel) {
     data.segments.forEach(seg => {
         // Estimate number of points in segment. We divide total routeCoords length proportionally
         // to segment distance. This is an approximation but works beautifully for rendering!
-        const totalDist = data.total_distance_km * 1000; // m
-        const segDist = seg.length_km * 1000; // m
+        const totalDist = (data.total_distance_km || 0) * 1000; // m
+        const segDist = (seg.length_km || 0) * 1000; // m
         
-        let pointCount = Math.round((segDist / totalDist) * routeCoords.length);
+        let pointCount = totalDist > 0 ? Math.round((segDist / totalDist) * routeCoords.length) : 2;
         if (pointCount < 2) pointCount = 2;
         
         let endIdx = startIdx + pointCount;
@@ -681,7 +681,7 @@ function drawRoute(data, originLabel, destLabel) {
     map.fitBounds(basePolyline.getBounds(), { padding: [40, 40] });
 
     // 5. Update UI Panels
-    document.getElementById("detail-distance").innerText = `${data.total_distance_km} km`;
+    document.getElementById("detail-distance").innerText = `${Number(data.total_distance_km || 0).toFixed(2)} km`;
     document.getElementById("detail-time").innerText = `${data.total_time_min} mins`;
 
     // Populate modes row
