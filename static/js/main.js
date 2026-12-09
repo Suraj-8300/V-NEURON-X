@@ -145,9 +145,9 @@ async function searchNagpurGeoapify(query, signal) {
 
     const params = new URLSearchParams({
         text: q,
-        filter: "rect:78.88,20.96,79.30,21.32",
+        filter: "rect:78.75,20.85,79.35,21.38",
         bias: "proximity:79.0882,21.1458",
-        limit: "7",
+        limit: "8",
         format: "json",
         lang: "en",
         apiKey: GEOAPIFY_API_KEY
@@ -195,7 +195,7 @@ async function searchNagpurNominatim(query, signal) {
         format: "jsonv2",
         q: q.toLowerCase().includes("nagpur") ? q : `${q}, Nagpur`,
         countrycodes: "in",
-        viewbox: "78.88,20.96,79.30,21.32",
+        viewbox: "78.75,20.85,79.35,21.38",
         bounded: "1",
         limit: "7",
         "accept-language": "en"
@@ -234,13 +234,36 @@ function getLocalLandmarkMatches(query) {
             return sl.includes(qLower) || tokens.every(t => sl.includes(t));
         })
         .slice(0, 5)
-        .map(s => ({ label: s, sub: "Metro / Landmark", coords: null, isKnown: true }));
+        .map(s => {
+            const sl = s.toLowerCase();
+            const isStation = /\b(station|metro|railway|interchange|junction)\b/.test(sl);
+            return {
+                label: s,
+                sub: isStation ? "Station / Transit Stop" : "Landmark",
+                coords: null,
+                isKnown: true,
+                isStation
+            };
+        });
 }
 
-function mergePlaceResults(localHits, remoteHits) {
+function mergePlaceResults(query, localHits, remoteHits) {
+    const qLower = query.trim().toLowerCase();
+    const wantsStation = /\b(station|metro|railway|rail|interchange)\b/.test(qLower);
+
+    // Prioritize Geoapify places/localities above transit stations unless user asks for a station
+    const ordered = wantsStation
+        ? [...localHits, ...remoteHits]
+        : [
+            ...remoteHits.filter(r => !/\b(station|railway)\b/i.test(r.label)),
+            ...localHits.filter(l => !l.isStation),
+            ...remoteHits.filter(r => /\b(station|railway)\b/i.test(r.label)),
+            ...localHits.filter(l => l.isStation)
+        ];
+
     const seen = new Set();
     const merged = [];
-    for (const item of [...localHits, ...remoteHits]) {
+    for (const item of ordered) {
         const key = item.label.toLowerCase();
         if (seen.has(key)) continue;
         seen.add(key);
@@ -269,7 +292,7 @@ async function searchNagpurPlaces(query, signal) {
             console.warn("Nominatim search failed:", e);
         }
     }
-    return mergePlaceResults(localHits, remoteHits);
+    return mergePlaceResults(q, localHits, remoteHits);
 }
 
 async function resolveLocationForRoute(rawValue, isOrigin) {
