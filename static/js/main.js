@@ -82,46 +82,99 @@ function initMap() {
 }
 
 const geocodedCache = new Map();
-const NAGPUR_LOCALITIES = [
-    "Manish Nagar, Nagpur", "Narendra Nagar, Nagpur", "Somalwada, Nagpur",
-    "Besa, Nagpur", "Beltarodi, Nagpur", "MIHAN, Nagpur", "Chinchbhavan, Nagpur",
-    "Trimurti Nagar, Nagpur", "Pratap Nagar, Nagpur", "Laxmi Nagar, Nagpur",
-    "Dharampeth, Nagpur", "Ramdaspeth, Nagpur", "Shankar Nagar, Nagpur",
-    "Gokulpeth, Nagpur", "Civil Lines, Nagpur", "Sadar, Nagpur",
-    "Sitabuldi, Nagpur", "Dhantoli, Nagpur", "Seminary Hills, Nagpur",
-    "Byramji Town, Nagpur", "Chhaoni, Nagpur", "Mankapur, Nagpur",
-    "Jaripatka, Nagpur", "Koradi, Nagpur", "Kamptee, Nagpur",
-    "Wardhaman Nagar, Nagpur", "Nandanvan, Nagpur", "Itwari, Nagpur",
-    "Mahal, Nagpur", "Gandhibagh, Nagpur", "Reshimbagh, Nagpur",
-    "Sakkardara, Nagpur", "Ajni, Nagpur", "Hudkeshwar, Nagpur",
-    "Dighori, Nagpur", "Kharbi, Nagpur", "Pardi, Nagpur",
-    "Kalamna, Nagpur", "Hingna, Nagpur", "Wadi, Nagpur",
-    "Zero Mile Stone, Nagpur", "Ambazari Lake, Nagpur", "Futala Lake, Nagpur"
-];
 
-function renderDatalistOptions(extraLabels = []) {
-    const datalist = document.getElementById("stations-list");
-    if (!datalist) return;
-    const seen = new Set();
-    const combined = [...knownLandmarks, ...NAGPUR_LOCALITIES, ...extraLabels];
-    datalist.innerHTML = "";
-    combined.forEach(label => {
-        const clean = String(label || "").trim();
-        if (!clean || seen.has(clean.toLowerCase())) return;
-        seen.add(clean.toLowerCase());
-        const option = document.createElement("option");
-        option.value = clean;
-        datalist.appendChild(option);
+function ensureAutocompleteStyles() {
+    if (document.getElementById("vneuron-ac-styles")) return;
+    const style = document.createElement("style");
+    style.id = "vneuron-ac-styles";
+    style.textContent = `
+        .input-wrapper { position: relative; }
+        .vneuron-ac-dropdown {
+            position: absolute;
+            top: calc(100% + 4px);
+            left: 0;
+            right: 0;
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 10px;
+            box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16);
+            max-height: 240px;
+            overflow-y: auto;
+            z-index: 9999;
+            display: none;
+        }
+        .vneuron-ac-dropdown.open { display: block; }
+        .vneuron-ac-item {
+            padding: 9px 12px;
+            cursor: pointer;
+            border-bottom: 1px solid #f1f5f9;
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+        .vneuron-ac-item:last-child { border-bottom: none; }
+        .vneuron-ac-item:hover, .vneuron-ac-item.active { background: #eff6ff; }
+        .vneuron-ac-title {
+            font-size: 13px;
+            font-weight: 600;
+            color: #0f172a;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .vneuron-ac-sub {
+            font-size: 11px;
+            color: #64748b;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+    `;
+    document.head.appendChild(style);
+}
+
+async function searchNagpurPhoton(query) {
+    const q = query.trim();
+    if (q.length < 2) return [];
+    const params = new URLSearchParams({
+        q,
+        lat: "21.1458",
+        lon: "79.0882",
+        bbox: "78.88,20.96,79.30,21.32",
+        limit: "7",
+        lang: "en"
     });
+    const res = await fetch(`https://photon.komoot.io/api/?${params.toString()}`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    const features = Array.isArray(data.features) ? data.features : [];
+    const out = [];
+    for (const f of features) {
+        const p = f.properties || {};
+        const coordsArr = f.geometry && f.geometry.coordinates;
+        if (!Array.isArray(coordsArr) || coordsArr.length < 2) continue;
+        const lat = parseFloat(coordsArr[1]).toFixed(6);
+        const lon = parseFloat(coordsArr[0]).toFixed(6);
+        const coords = `${lat}, ${lon}`;
+        const name = p.name || p.street || p.locality || p.district;
+        if (!name) continue;
+        const area = [p.locality, p.district, p.city].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).slice(0, 2).join(", ");
+        const kind = p.osm_value && p.osm_value !== "yes" ? p.osm_value.replace(/_/g, " ") : "";
+        const label = area && !name.toLowerCase().includes(area.toLowerCase()) ? `${name}, ${area}` : name;
+        const sub = [kind, area || "Nagpur"].filter(Boolean).join(" · ");
+        geocodedCache.set(label.toLowerCase(), coords);
+        out.push({ label, sub, coords, isKnown: false });
+    }
+    return out;
 }
 
 async function searchNagpurNominatim(query) {
     const q = query.trim();
-    if (q.length < 3) return [];
+    if (q.length < 2) return [];
     const params = new URLSearchParams({
         format: "jsonv2",
         q: q.toLowerCase().includes("nagpur") ? q : `${q}, Nagpur, Maharashtra, India`,
-        viewbox: "78.92,21.00,79.25,21.28",
+        viewbox: "78.88,20.96,79.30,21.32",
         bounded: "1",
         limit: "6",
         "accept-language": "en"
@@ -137,8 +190,49 @@ async function searchNagpurNominatim(query) {
         const shortLabel = (item.display_name || "").split(",").slice(0, 3).join(",").trim();
         const coords = `${parseFloat(item.lat).toFixed(6)}, ${parseFloat(item.lon).toFixed(6)}`;
         if (shortLabel) geocodedCache.set(shortLabel.toLowerCase(), coords);
-        return { label: shortLabel || coords, coords };
+        return { label: shortLabel || coords, sub: item.type ? `${item.type.replace(/_/g, " ")} · Nagpur` : "Nagpur", coords, isKnown: false };
     });
+}
+
+async function searchNagpurPlaces(query) {
+    const q = query.trim();
+    if (q.length < 2) return [];
+    const qLower = q.toLowerCase();
+    const tokens = qLower.split(/\s+/).filter(Boolean);
+
+    // Match known metro stations & landmarks via token/fuzzy match
+    const localHits = knownLandmarks
+        .filter(s => {
+            const sl = s.toLowerCase();
+            return sl.includes(qLower) || tokens.every(t => sl.includes(t));
+        })
+        .slice(0, 4)
+        .map(s => ({ label: s, sub: "Metro / Landmark", coords: null, isKnown: true }));
+
+    let remoteHits = [];
+    try {
+        remoteHits = await searchNagpurPhoton(q);
+    } catch (e) {
+        console.warn("Photon search failed, falling back to Nominatim:", e);
+    }
+    if (remoteHits.length === 0) {
+        try {
+            remoteHits = await searchNagpurNominatim(q);
+        } catch (e) {
+            console.warn("Nominatim search failed:", e);
+        }
+    }
+
+    const seen = new Set();
+    const merged = [];
+    for (const item of [...localHits, ...remoteHits]) {
+        const key = item.label.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        merged.push(item);
+        if (merged.length >= 8) break;
+    }
+    return merged;
 }
 
 async function resolveLocationForRoute(rawValue, isOrigin) {
@@ -151,9 +245,10 @@ async function resolveLocationForRoute(rawValue, isOrigin) {
     }
     let coords = geocodedCache.get(val.toLowerCase());
     if (!coords) {
-        const results = await searchNagpurNominatim(val);
-        if (results.length > 0) {
-            coords = results[0].coords;
+        const results = await searchNagpurPlaces(val);
+        const withCoords = results.find(r => r.coords);
+        if (withCoords) {
+            coords = withCoords.coords;
             geocodedCache.set(val.toLowerCase(), coords);
         }
     }
@@ -170,11 +265,9 @@ async function resolveLocationForRoute(rawValue, isOrigin) {
 
 // 2. Fetch autocomplete landmarks
 async function loadStations() {
-    renderDatalistOptions();
     try {
         const response = await fetch(API_BASE_URL + '/api/stations');
         knownLandmarks = await response.json();
-        renderDatalistOptions();
     } catch (e) {
         console.error("Failed to load known landmarks: ", e);
     }
@@ -182,28 +275,111 @@ async function loadStations() {
 
 // Event Listeners setup
 function initEventListeners() {
-    // Setup inputs click highlight & live Nagpur OSM autocomplete
+    ensureAutocompleteStyles();
     const inputs = ['origin', 'destination'];
-    let debounceTimer = null;
+
     inputs.forEach(id => {
         const el = document.getElementById(id);
+        if (!el) return;
+        const isOrigin = id === 'origin';
+        el.removeAttribute('list');
+        el.setAttribute('autocomplete', 'off');
+
+        const dropdown = document.createElement('div');
+        dropdown.className = 'vneuron-ac-dropdown';
+        el.parentElement.appendChild(dropdown);
+
+        let debounceTimer = null;
+        let activeIdx = -1;
+        let currentItems = [];
+
+        function closeDropdown() {
+            dropdown.classList.remove('open');
+            activeIdx = -1;
+        }
+
+        function selectItem(item) {
+            el.value = item.label;
+            closeDropdown();
+            if (item.coords) {
+                geocodedCache.set(item.label.toLowerCase(), item.coords);
+                const [lat, lon] = item.coords.split(',').map(Number);
+                if (!Number.isNaN(lat) && !Number.isNaN(lon)) {
+                    if (isOrigin) setOriginMarker([lat, lon]);
+                    else setDestinationMarker([lat, lon]);
+                    map.panTo([lat, lon]);
+                }
+            }
+        }
+
+        function renderDropdown(items) {
+            currentItems = items;
+            activeIdx = -1;
+            dropdown.innerHTML = '';
+            if (!items || items.length === 0) {
+                closeDropdown();
+                return;
+            }
+            items.forEach((item, idx) => {
+                const row = document.createElement('div');
+                row.className = 'vneuron-ac-item';
+                const title = document.createElement('div');
+                title.className = 'vneuron-ac-title';
+                title.textContent = item.label;
+                const sub = document.createElement('div');
+                sub.className = 'vneuron-ac-sub';
+                sub.textContent = item.sub || 'Nagpur';
+                row.appendChild(title);
+                row.appendChild(sub);
+                row.addEventListener('mousedown', (e) => {
+                    e.preventDefault();
+                    selectItem(item);
+                });
+                dropdown.appendChild(row);
+            });
+            dropdown.classList.add('open');
+        }
+
         el.addEventListener('focus', () => {
             el.select();
         });
+
+        el.addEventListener('blur', () => {
+            setTimeout(closeDropdown, 150);
+        });
+
+        el.addEventListener('keydown', (e) => {
+            if (!dropdown.classList.contains('open') || currentItems.length === 0) return;
+            const rows = dropdown.querySelectorAll('.vneuron-ac-item');
+            if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                activeIdx = (activeIdx + 1) % currentItems.length;
+                rows.forEach((r, i) => r.classList.toggle('active', i === activeIdx));
+            } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                activeIdx = (activeIdx - 1 + currentItems.length) % currentItems.length;
+                rows.forEach((r, i) => r.classList.toggle('active', i === activeIdx));
+            } else if (e.key === 'Enter' && activeIdx >= 0) {
+                e.preventDefault();
+                selectItem(currentItems[activeIdx]);
+            } else if (e.key === 'Escape') {
+                closeDropdown();
+            }
+        });
+
         el.addEventListener('input', () => {
             clearTimeout(debounceTimer);
             const val = el.value.trim();
-            if (val.length < 3 || /^-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?$/.test(val)) return;
+            if (val.length < 2 || /^-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?$/.test(val)) {
+                closeDropdown();
+                return;
+            }
             debounceTimer = setTimeout(async () => {
-                try {
-                    const hits = await searchNagpurNominatim(val);
-                    if (hits.length > 0) {
-                        renderDatalistOptions(hits.map(h => h.label));
-                    }
-                } catch (err) {
-                    console.warn("Nagpur geocoder autocomplete failed:", err);
+                const hits = await searchNagpurPlaces(val);
+                if (document.activeElement === el) {
+                    renderDropdown(hits);
                 }
-            }, 350);
+            }, 220);
         });
     });
 }
