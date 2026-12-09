@@ -52,15 +52,15 @@ function initMap() {
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
         subdomains: 'abcd',
         maxZoom: 20
-    }).addTo(map);
+    });
 
     const osmTiles = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-    });
+    }).addTo(map);
 
     baseLayers = {
-        "Light Vector Map": lightTiles,
-        "Street Map (OSM)": osmTiles
+        "Street Map (OSM)": osmTiles,
+        "Light Vector Map": lightTiles
     };
 
     // Initialize Layer Groups for overlays and add them to map by default
@@ -81,18 +81,100 @@ function initMap() {
     map.on('click', onMapClick);
 }
 
+const geocodedCache = new Map();
+const NAGPUR_LOCALITIES = [
+    "Manish Nagar, Nagpur", "Narendra Nagar, Nagpur", "Somalwada, Nagpur",
+    "Besa, Nagpur", "Beltarodi, Nagpur", "MIHAN, Nagpur", "Chinchbhavan, Nagpur",
+    "Trimurti Nagar, Nagpur", "Pratap Nagar, Nagpur", "Laxmi Nagar, Nagpur",
+    "Dharampeth, Nagpur", "Ramdaspeth, Nagpur", "Shankar Nagar, Nagpur",
+    "Gokulpeth, Nagpur", "Civil Lines, Nagpur", "Sadar, Nagpur",
+    "Sitabuldi, Nagpur", "Dhantoli, Nagpur", "Seminary Hills, Nagpur",
+    "Byramji Town, Nagpur", "Chhaoni, Nagpur", "Mankapur, Nagpur",
+    "Jaripatka, Nagpur", "Koradi, Nagpur", "Kamptee, Nagpur",
+    "Wardhaman Nagar, Nagpur", "Nandanvan, Nagpur", "Itwari, Nagpur",
+    "Mahal, Nagpur", "Gandhibagh, Nagpur", "Reshimbagh, Nagpur",
+    "Sakkardara, Nagpur", "Ajni, Nagpur", "Hudkeshwar, Nagpur",
+    "Dighori, Nagpur", "Kharbi, Nagpur", "Pardi, Nagpur",
+    "Kalamna, Nagpur", "Hingna, Nagpur", "Wadi, Nagpur",
+    "Zero Mile Stone, Nagpur", "Ambazari Lake, Nagpur", "Futala Lake, Nagpur"
+];
+
+function renderDatalistOptions(extraLabels = []) {
+    const datalist = document.getElementById("stations-list");
+    if (!datalist) return;
+    const seen = new Set();
+    const combined = [...knownLandmarks, ...NAGPUR_LOCALITIES, ...extraLabels];
+    datalist.innerHTML = "";
+    combined.forEach(label => {
+        const clean = String(label || "").trim();
+        if (!clean || seen.has(clean.toLowerCase())) return;
+        seen.add(clean.toLowerCase());
+        const option = document.createElement("option");
+        option.value = clean;
+        datalist.appendChild(option);
+    });
+}
+
+async function searchNagpurNominatim(query) {
+    const q = query.trim();
+    if (q.length < 3) return [];
+    const params = new URLSearchParams({
+        format: "jsonv2",
+        q: q.toLowerCase().includes("nagpur") ? q : `${q}, Nagpur, Maharashtra, India`,
+        viewbox: "78.92,21.00,79.25,21.28",
+        bounded: "1",
+        limit: "6",
+        "accept-language": "en"
+    });
+    let res = await fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`);
+    let items = res.ok ? await res.json() : [];
+    if (!Array.isArray(items) || items.length === 0) {
+        params.set("bounded", "0");
+        res = await fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`);
+        items = res.ok ? await res.json() : [];
+    }
+    return (Array.isArray(items) ? items : []).map(item => {
+        const shortLabel = (item.display_name || "").split(",").slice(0, 3).join(",").trim();
+        const coords = `${parseFloat(item.lat).toFixed(6)}, ${parseFloat(item.lon).toFixed(6)}`;
+        if (shortLabel) geocodedCache.set(shortLabel.toLowerCase(), coords);
+        return { label: shortLabel || coords, coords };
+    });
+}
+
+async function resolveLocationForRoute(rawValue, isOrigin) {
+    const val = rawValue.trim();
+    if (/^-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?$/.test(val)) {
+        return val;
+    }
+    if (knownLandmarks.some(s => s.toLowerCase() === val.toLowerCase())) {
+        return val;
+    }
+    let coords = geocodedCache.get(val.toLowerCase());
+    if (!coords) {
+        const results = await searchNagpurNominatim(val);
+        if (results.length > 0) {
+            coords = results[0].coords;
+            geocodedCache.set(val.toLowerCase(), coords);
+        }
+    }
+    if (coords) {
+        const [lat, lon] = coords.split(",").map(Number);
+        if (!Number.isNaN(lat) && !Number.isNaN(lon)) {
+            if (isOrigin) setOriginMarker([lat, lon]);
+            else setDestinationMarker([lat, lon]);
+        }
+        return coords;
+    }
+    return val;
+}
+
 // 2. Fetch autocomplete landmarks
 async function loadStations() {
+    renderDatalistOptions();
     try {
         const response = await fetch(API_BASE_URL + '/api/stations');
         knownLandmarks = await response.json();
-        const datalist = document.getElementById("stations-list");
-        datalist.innerHTML = "";
-        knownLandmarks.forEach(station => {
-            const option = document.createElement("option");
-            option.value = station;
-            datalist.appendChild(option);
-        });
+        renderDatalistOptions();
     } catch (e) {
         console.error("Failed to load known landmarks: ", e);
     }
@@ -100,12 +182,28 @@ async function loadStations() {
 
 // Event Listeners setup
 function initEventListeners() {
-    // Setup inputs click highlight
+    // Setup inputs click highlight & live Nagpur OSM autocomplete
     const inputs = ['origin', 'destination'];
+    let debounceTimer = null;
     inputs.forEach(id => {
         const el = document.getElementById(id);
         el.addEventListener('focus', () => {
             el.select();
+        });
+        el.addEventListener('input', () => {
+            clearTimeout(debounceTimer);
+            const val = el.value.trim();
+            if (val.length < 3 || /^-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?$/.test(val)) return;
+            debounceTimer = setTimeout(async () => {
+                try {
+                    const hits = await searchNagpurNominatim(val);
+                    if (hits.length > 0) {
+                        renderDatalistOptions(hits.map(h => h.label));
+                    }
+                } catch (err) {
+                    console.warn("Nagpur geocoder autocomplete failed:", err);
+                }
+            }, 350);
         });
     });
 }
@@ -221,12 +319,17 @@ async function calculateRoute() {
     calcBtn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i> Calculating...';
 
     try {
+        const [resolvedOrigin, resolvedDest] = await Promise.all([
+            resolveLocationForRoute(originVal, true),
+            resolveLocationForRoute(destVal, false)
+        ]);
+
         const response = await fetch(API_BASE_URL + '/api/route', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                origin: originVal,
-                destination: destVal,
+                origin: resolvedOrigin,
+                destination: resolvedDest,
                 scenario: currentScenario,
                 mode: currentMode
             })
