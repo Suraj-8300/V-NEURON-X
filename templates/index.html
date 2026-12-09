@@ -41,17 +41,21 @@
             <div class="input-group">
                 <div class="input-wrapper">
                     <i class="fa-solid fa-circle-dot origin-dot"></i>
-                    <input type="text" id="origin" placeholder="Enter starting point or click map..." list="stations-list">
+                    <input type="text" id="origin" class="has-locate-btn" placeholder="Enter starting point, use GPS, or click map...">
+                    <button type="button" id="btn-current-location" class="locate-btn" title="Use Current Location" onclick="useCurrentLocation('origin')">
+                        <i class="fa-solid fa-crosshairs"></i>
+                    </button>
+                </div>
+                <div class="swap-row">
+                    <button type="button" id="btn-swap-locations" class="swap-btn" title="Swap Start and Destination" onclick="swapLocations()">
+                        <i class="fa-solid fa-arrows-up-down"></i>
+                    </button>
                 </div>
                 <div class="input-wrapper">
                     <i class="fa-solid fa-location-pin destination-pin"></i>
-                    <input type="text" id="destination" placeholder="Enter destination or click map..." list="stations-list">
+                    <input type="text" id="destination" placeholder="Enter destination or click map...">
                 </div>
             </div>
-            
-            <datalist id="stations-list">
-                <!-- Dynamically populated from backend -->
-            </datalist>
 
             <div class="controls-row">
                 <div class="control-label">TIME SCENARIO</div>
@@ -100,25 +104,19 @@
             </div>
         </div>
 
-        <!-- Bottom-Left Route Tracking Simulator -->
+        <!-- Bottom-Left Real-Time Location Tracking -->
         <div class="console-box simulator-console hidden" id="simulator-panel">
             <div class="panel-title">
-                <i class="fa-solid fa-clock"></i> ROUTE TRACKING SIMULATOR
+                <i class="fa-solid fa-location-crosshairs"></i> REAL-TIME LOCATION TRACKING
             </div>
             <div class="simulator-controls">
                 <button id="btn-track-play" class="sim-btn play-btn" onclick="toggleTracking()">
-                    <i class="fa-solid fa-play"></i> Start tracking
+                    <i class="fa-solid fa-satellite-dish"></i> Start Live Tracking
                 </button>
-                <button class="sim-btn reset-btn" onclick="resetTracking()">Reset</button>
+                <button class="sim-btn reset-btn" onclick="resetTracking()">Stop</button>
             </div>
-            <div class="speed-selector">
-                <span class="speed-label">Simulation speed:</span>
-                <div class="speed-btn-group">
-                    <button class="speed-btn active" onclick="setSimSpeed(1)">1x</button>
-                    <button class="speed-btn" onclick="setSimSpeed(2)">2x</button>
-                    <button class="speed-btn" onclick="setSimSpeed(5)">5x</button>
-                    <button class="speed-btn" onclick="setSimSpeed(10)">10x</button>
-                </div>
+            <div id="live-tracking-status" class="live-tracking-status">
+                GPS ready — tap Start Live Tracking to follow your real-time position.
             </div>
         </div>
     </div>

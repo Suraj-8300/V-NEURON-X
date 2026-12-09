@@ -178,6 +178,72 @@ html, body, #map {
     transition: all 0.2s ease;
 }
 
+.input-wrapper input.has-locate-btn {
+    padding-right: 46px;
+}
+
+.locate-btn {
+    position: absolute;
+    right: 8px;
+    width: 32px;
+    height: 32px;
+    border: none;
+    border-radius: 8px;
+    background: #eff6ff;
+    color: var(--primary-color);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.2s ease;
+}
+
+.locate-btn:hover {
+    background: #dbeafe;
+}
+
+.locate-btn i,
+.swap-btn i {
+    position: static;
+    left: auto;
+    font-size: 14px;
+}
+
+.swap-row {
+    display: flex;
+    justify-content: flex-end;
+    margin: -6px 6px -6px 0;
+    z-index: 2;
+}
+
+.swap-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: 1px solid var(--border-color);
+    background: #ffffff;
+    color: var(--text-secondary);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+    transition: all 0.2s ease;
+}
+
+.swap-btn:hover {
+    color: var(--primary-color);
+    border-color: var(--primary-color);
+    transform: rotate(180deg);
+}
+
+.live-tracking-status {
+    margin-top: 10px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    line-height: 1.4;
+}
+
 .input-wrapper input:focus {
     outline: none;
     border-color: var(--primary-color);

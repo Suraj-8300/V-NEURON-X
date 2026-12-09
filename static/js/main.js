@@ -22,11 +22,11 @@ let knownLandmarks = [];
 const CARTO_API_KEY = 'cb1_4fhl_1_8fb9fd040c8200f6c33480ff';
 const GEOAPIFY_API_KEY = '6181acc4a5fc465d81a6520fe11130b5';
 
-// Simulation State
+// Real-Time GPS Tracking State
 let routeCoords = [];
-let trackerIndex = 0;
-let trackerTimer = null;
-let simSpeed = 1;
+let watchId = null;
+let accuracyCircle = null;
+let liveDestCoords = null;
 let isTracking = false;
 
 // Initialize Web App
@@ -360,6 +360,11 @@ function initEventListeners() {
         }
 
         function selectItem(item) {
+            if (item.isCurrentLocation) {
+                closeDropdown();
+                useCurrentLocation(id);
+                return;
+            }
             el.value = item.label;
             closeDropdown();
             if (item.coords) {
@@ -403,6 +408,14 @@ function initEventListeners() {
 
         el.addEventListener('focus', () => {
             el.select();
+            if (isOrigin && (!el.value.trim() || el.value.trim().length < 2)) {
+                renderDropdown([{
+                    label: "Use My Current Location",
+                    sub: "Detect live GPS position",
+                    coords: null,
+                    isCurrentLocation: true
+                }]);
+            }
         });
 
         el.addEventListener('blur', () => {
@@ -462,6 +475,99 @@ function initEventListeners() {
 }
 
 // Map Click coordinate Snapping
+async function reverseGeocodeLabel(lat, lon) {
+    try {
+        const res = await fetch(
+            `https://api.geoapify.com/v1/geocode/reverse?lat=${lat}&lon=${lon}&format=json&apiKey=${GEOAPIFY_API_KEY}`,
+            { signal: AbortSignal.timeout ? AbortSignal.timeout(3000) : undefined }
+        );
+        if (res.ok) {
+            const data = await res.json();
+            const r = data.results && data.results[0];
+            if (r) {
+                const name = r.address_line1 || r.suburb || r.district || r.city;
+                const area = r.suburb || r.city || "Nagpur";
+                if (name) {
+                    return name.toLowerCase().includes(area.toLowerCase()) ? name : `${name}, ${area}`;
+                }
+            }
+        }
+    } catch (e) {
+        console.warn("Reverse geocode failed:", e);
+    }
+    return "My Current Location";
+}
+
+function useCurrentLocation(targetId = 'origin') {
+    if (!navigator.geolocation) {
+        alert("Geolocation is not supported by your browser.");
+        return;
+    }
+    const btn = document.getElementById("btn-current-location");
+    const inputEl = document.getElementById(targetId);
+    if (btn) btn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i>';
+
+    navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+            const lat = parseFloat(pos.coords.latitude.toFixed(6));
+            const lon = parseFloat(pos.coords.longitude.toFixed(6));
+            const coordsStr = `${lat}, ${lon}`;
+            const label = await reverseGeocodeLabel(lat, lon);
+
+            geocodedCache.set(label.toLowerCase(), coordsStr);
+            if (inputEl) inputEl.value = label;
+
+            if (targetId === 'origin') {
+                setOriginMarker([lat, lon]);
+            } else {
+                setDestinationMarker([lat, lon]);
+            }
+            map.setView([lat, lon], Math.max(map.getZoom(), 14));
+            if (btn) btn.innerHTML = '<i class="fa-solid fa-crosshairs"></i>';
+
+            const destEl = document.getElementById("destination");
+            if (targetId === 'origin' && destEl && destEl.value.trim()) {
+                calculateRoute();
+            }
+        },
+        (err) => {
+            if (btn) btn.innerHTML = '<i class="fa-solid fa-crosshairs"></i>';
+            alert(`Unable to get current location: ${err.message}`);
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
+    );
+}
+
+function swapLocations() {
+    const originEl = document.getElementById("origin");
+    const destEl = document.getElementById("destination");
+    if (!originEl || !destEl) return;
+
+    const tmpVal = originEl.value;
+    originEl.value = destEl.value;
+    destEl.value = tmpVal;
+
+    const origLatLng = originMarker ? originMarker.getLatLng() : null;
+    const destLatLng = destinationMarker ? destinationMarker.getLatLng() : null;
+
+    if (origLatLng && destLatLng) {
+        setOriginMarker([destLatLng.lat, destLatLng.lng]);
+        setDestinationMarker([origLatLng.lat, origLatLng.lng]);
+    } else if (origLatLng && !destLatLng) {
+        setDestinationMarker([origLatLng.lat, origLatLng.lng]);
+        map.removeLayer(originMarker);
+        originMarker = null;
+    } else if (!origLatLng && destLatLng) {
+        setOriginMarker([destLatLng.lat, destLatLng.lng]);
+        map.removeLayer(destinationMarker);
+        destinationMarker = null;
+    }
+
+    if (originEl.value.trim() && destEl.value.trim()) {
+        calculateRoute();
+    }
+}
+
 function onMapClick(e) {
     const lat = parseFloat(e.latlng.lat.toFixed(6));
     const lon = parseFloat(e.latlng.lng.toFixed(6));
@@ -620,6 +726,7 @@ function drawRoute(data, originLabel, destLabel) {
     resetTracking();
 
     routeCoords = data.path_coords;
+    liveDestCoords = Array.isArray(data.destination_coords) ? data.destination_coords : null;
 
     // Ensure markers are placed at exact resolved locations
     setOriginMarker(data.origin_coords);
@@ -773,85 +880,106 @@ function drawRoute(data, originLabel, destLabel) {
     }
 }
 
-// 6. Route Tracking Simulator Logic
+// 6. Real-Time GPS Location Tracking
 function toggleTracking() {
-    if (routeCoords.length === 0) return;
-
-    const playBtn = document.getElementById("btn-track-play");
-    
-    if (isTracking) {
-        // Pause tracking
-        isTracking = false;
-        clearInterval(trackerTimer);
-        playBtn.innerHTML = '<i class="fa-solid fa-play"></i> Resume tracking';
-        playBtn.classList.add("paused");
-    } else {
-        // Start tracking
-        isTracking = true;
-        playBtn.innerHTML = '<i class="fa-solid fa-pause"></i> Pause tracking';
-        playBtn.classList.remove("paused");
-        
-        trackerTimer = setInterval(trackingStep, 200 / simSpeed);
-    }
-}
-
-function trackingStep() {
-    if (trackerIndex >= routeCoords.length) {
-        // Reached end of path
-        resetTracking();
-        alert("Trip completed!");
+    if (!navigator.geolocation) {
+        alert("Real-time GPS tracking is not supported by your browser.");
         return;
     }
 
-    const currentCoords = routeCoords[trackerIndex];
-    
-    if (!trackerMarker) {
-        trackerMarker = L.marker(currentCoords, {
-            icon: L.divIcon({
-                className: 'custom-pin-tracker',
-                html: '<div style="background:#3b82f6; width:18px; height:18px; border-radius:50%; border:3px solid white; box-shadow:0 0 10px rgba(59,130,246,0.8); animation: pulse 1.5s infinite;"></div>',
-                iconSize: [18, 18],
-                iconAnchor: [9, 9]
-            })
-        }).addTo(map);
-    } else {
-        trackerMarker.setLatLng(currentCoords);
+    const playBtn = document.getElementById("btn-track-play");
+    const statusEl = document.getElementById("live-tracking-status");
+
+    if (isTracking) {
+        resetTracking();
+        return;
     }
 
-    // Pan map to follow tracker
-    map.panTo(currentCoords);
-    
-    trackerIndex++;
+    isTracking = true;
+    playBtn.innerHTML = '<i class="fa-solid fa-pause"></i> Pause Live Tracking';
+    playBtn.classList.add("paused");
+    if (statusEl) statusEl.innerText = "Acquiring live GPS signal...";
+
+    watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+            const lat = pos.coords.latitude;
+            const lon = pos.coords.longitude;
+            const accuracy = Math.round(pos.coords.accuracy || 0);
+            const currentCoords = [lat, lon];
+
+            if (!trackerMarker) {
+                trackerMarker = L.marker(currentCoords, {
+                    icon: L.divIcon({
+                        className: 'custom-pin-tracker',
+                        html: '<div style="background:#2563eb; width:18px; height:18px; border-radius:50%; border:3px solid white; box-shadow:0 0 12px rgba(37,99,235,0.85);"></div>',
+                        iconSize: [18, 18],
+                        iconAnchor: [9, 9]
+                    })
+                }).addTo(map);
+            } else {
+                trackerMarker.setLatLng(currentCoords);
+            }
+
+            if (!accuracyCircle) {
+                accuracyCircle = L.circle(currentCoords, {
+                    radius: accuracy,
+                    color: '#3b82f6',
+                    fillColor: '#3b82f6',
+                    fillOpacity: 0.12,
+                    weight: 1
+                }).addTo(map);
+            } else {
+                accuracyCircle.setLatLng(currentCoords);
+                accuracyCircle.setRadius(accuracy);
+            }
+
+            map.panTo(currentCoords);
+
+            let remainingText = "";
+            if (liveDestCoords && liveDestCoords.length === 2) {
+                const remKm = map.distance(currentCoords, liveDestCoords) / 1000;
+                remainingText = ` • ${remKm.toFixed(2)} km to destination`;
+                if (remKm < 0.05) {
+                    remainingText = " • Arrived near destination!";
+                }
+            }
+            if (statusEl) {
+                statusEl.innerText = `Live GPS active (±${accuracy} m)${remainingText}`;
+            }
+        },
+        (err) => {
+            if (statusEl) {
+                statusEl.innerText = `GPS error: ${err.message}`;
+            }
+        },
+        { enableHighAccuracy: true, maximumAge: 2000, timeout: 10000 }
+    );
 }
 
 function resetTracking() {
     isTracking = false;
-    clearInterval(trackerTimer);
-    trackerIndex = 0;
-    
+    if (watchId !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchId);
+        watchId = null;
+    }
+
     if (trackerMarker) {
         map.removeLayer(trackerMarker);
         trackerMarker = null;
     }
-    
+    if (accuracyCircle) {
+        map.removeLayer(accuracyCircle);
+        accuracyCircle = null;
+    }
+
     const playBtn = document.getElementById("btn-track-play");
-    playBtn.innerHTML = '<i class="fa-solid fa-play"></i> Start tracking';
-    playBtn.classList.remove("paused");
-}
-
-function setSimSpeed(speed) {
-    simSpeed = speed;
-    
-    // Update active speed button styling
-    const speedButtons = document.querySelectorAll(".speed-btn");
-    speedButtons.forEach(btn => {
-        btn.classList.toggle("active", parseInt(btn.innerText) === speed);
-    });
-
-    // If already tracking, reset interval timer with new speed
-    if (isTracking) {
-        clearInterval(trackerTimer);
-        trackerTimer = setInterval(trackingStep, 200 / simSpeed);
+    if (playBtn) {
+        playBtn.innerHTML = '<i class="fa-solid fa-satellite-dish"></i> Start Live Tracking';
+        playBtn.classList.remove("paused");
+    }
+    const statusEl = document.getElementById("live-tracking-status");
+    if (statusEl) {
+        statusEl.innerText = "GPS ready — tap Start Live Tracking to follow your real-time position.";
     }
 }
 
