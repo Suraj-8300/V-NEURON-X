@@ -81,11 +81,62 @@ def load_graph(base_name):
         return ox.load_graphml(xml_path)
     raise FileNotFoundError(f"No graph file found for {base_name} in {DATA_DIR}")
 
+def _calibrate_urban_travel_times(G, is_peak: bool = False):
+    """
+    Ensures realistic urban travel times on road edges (accounting for Nagpur traffic,
+    signals, and intersections) so off-peak doesn't assume 55+ km/h highway speeds
+    and peak doesn't leave uncalibrated fast road shortcuts.
+    """
+    # Max effective urban speed (m/s) by OSM highway class
+    off_peak_caps = {
+        "motorway": 12.5,       # 45 km/h
+        "motorway_link": 10.0,  # 36 km/h
+        "trunk": 9.72,          # 35 km/h
+        "trunk_link": 8.33,     # 30 km/h
+        "primary": 8.89,        # 32 km/h
+        "primary_link": 7.78,   # 28 km/h
+        "secondary": 7.78,      # 28 km/h
+        "secondary_link": 6.94, # 25 km/h
+        "tertiary": 6.94,       # 25 km/h
+        "tertiary_link": 6.11,  # 22 km/h
+        "unclassified": 6.11,   # 22 km/h
+        "residential": 5.56,    # 20 km/h
+        "living_street": 4.17,  # 15 km/h
+    }
+    peak_caps = {
+        "motorway": 9.72,       # 35 km/h
+        "trunk": 7.50,          # 27 km/h
+        "primary": 6.67,        # 24 km/h
+        "secondary": 5.83,      # 21 km/h
+        "tertiary": 5.00,       # 18 km/h
+        "residential": 4.17,    # 15 km/h
+    }
+    caps = peak_caps if is_peak else off_peak_caps
+    default_cap = 5.56 if is_peak else 6.94
+
+    for _, _, _, d in G.edges(data=True, keys=True):
+        hwy = d.get("highway", "road")
+        if isinstance(hwy, list):
+            hwy = hwy[0]
+        if hwy in ("subway", "footway"):
+            continue
+        length = float(d.get("length", 0) or 0)
+        if length <= 0:
+            continue
+        max_mps = caps.get(hwy, default_cap)
+        min_time = length / max_mps
+        cur_time = float(d.get("travel_time", 0) or 0)
+        if cur_time < min_time:
+            d["travel_time"] = min_time
+
+
 t0 = time.time()
 print("[startup] Loading V-NEURON graphs…")
 G_omni  = load_graph("vneuron_omnimodal_final")
 G_calib = load_graph("vneuron_calibrated_network")
-print(f"[startup] Graphs loaded in {time.time() - t0:.1f}s")
+_calibrate_urban_travel_times(G_omni, is_peak=False)
+_calibrate_urban_travel_times(G_calib, is_peak=True)
+print(f"[startup] Graphs loaded & calibrated in {time.time() - t0:.1f}s")
 
 # ---------------------------------------------------------------------------
 # OPT-1: Pre-compute road-only subgraphs at startup
