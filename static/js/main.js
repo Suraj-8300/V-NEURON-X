@@ -20,6 +20,7 @@ let currentMode = 'all_modes';
 let knownLandmarks = [];
 
 const CARTO_API_KEY = 'cb1_4fhl_1_8fb9fd040c8200f6c33480ff';
+const GEOAPIFY_API_KEY = '6181acc4a5fc465d81a6520fe11130b5';
 
 // Simulation State
 let routeCoords = [];
@@ -134,10 +135,58 @@ function ensureAutocompleteStyles() {
     document.head.appendChild(style);
 }
 
+async function searchNagpurGeoapify(query, signal) {
+    const q = query.trim();
+    if (q.length < 2) return [];
+    const cacheKey = `geo:${q.toLowerCase()}`;
+    if (queryCache.has(cacheKey)) {
+        return queryCache.get(cacheKey);
+    }
+
+    const params = new URLSearchParams({
+        text: q,
+        filter: "rect:78.88,20.96,79.30,21.32",
+        bias: "proximity:79.0882,21.1458",
+        limit: "7",
+        format: "json",
+        lang: "en",
+        apiKey: GEOAPIFY_API_KEY
+    });
+    const timeoutSignal = AbortSignal.timeout ? AbortSignal.timeout(3500) : undefined;
+    const combinedSignal = signal && timeoutSignal && AbortSignal.any
+        ? AbortSignal.any([signal, timeoutSignal])
+        : (signal || timeoutSignal);
+
+    const res = await fetch(`https://api.geoapify.com/v1/geocode/autocomplete?${params.toString()}`, {
+        signal: combinedSignal
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    const items = Array.isArray(data.results) ? data.results : [];
+    const mapped = items.map(item => {
+        const title = item.address_line1 || item.name || item.formatted || "";
+        const subArea = item.suburb || item.district || item.city || "Nagpur";
+        const kind = item.result_type ? item.result_type.replace(/_/g, " ") : "";
+        const label = title && subArea && !title.toLowerCase().includes(subArea.toLowerCase())
+            ? `${title}, ${subArea}`
+            : (title || item.formatted || "");
+        const coords = `${parseFloat(item.lat).toFixed(6)}, ${parseFloat(item.lon).toFixed(6)}`;
+        if (label) geocodedCache.set(label.toLowerCase(), coords);
+        return {
+            label: label || coords,
+            sub: [kind, item.address_line2 || subArea].filter(Boolean).join(" · "),
+            coords,
+            isKnown: false
+        };
+    });
+    queryCache.set(cacheKey, mapped);
+    return mapped;
+}
+
 async function searchNagpurNominatim(query, signal) {
     const q = query.trim();
     if (q.length < 2) return [];
-    const cacheKey = q.toLowerCase();
+    const cacheKey = `nom:${q.toLowerCase()}`;
     if (queryCache.has(cacheKey)) {
         return queryCache.get(cacheKey);
     }
@@ -207,10 +256,18 @@ async function searchNagpurPlaces(query, signal) {
     const localHits = getLocalLandmarkMatches(q);
     let remoteHits = [];
     try {
-        remoteHits = await searchNagpurNominatim(q, signal);
+        remoteHits = await searchNagpurGeoapify(q, signal);
     } catch (e) {
         if (e && e.name === "AbortError") throw e;
-        console.warn("Nominatim search failed:", e);
+        console.warn("Geoapify search failed, falling back to Nominatim:", e);
+    }
+    if (remoteHits.length === 0) {
+        try {
+            remoteHits = await searchNagpurNominatim(q, signal);
+        } catch (e) {
+            if (e && e.name === "AbortError") throw e;
+            console.warn("Nominatim search failed:", e);
+        }
     }
     return mergePlaceResults(localHits, remoteHits);
 }
