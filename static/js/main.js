@@ -571,7 +571,7 @@ async function calculateRoute() {
             alert(result.error);
             resetRouteState();
         } else {
-            drawRoute(result);
+            drawRoute(result, originVal, destVal);
         }
     } catch (e) {
         console.error(e);
@@ -591,7 +591,7 @@ function resetRouteState() {
 }
 
 // 4. Render Route on Leaflet Map
-function drawRoute(data) {
+function drawRoute(data, originLabel, destLabel) {
     // Clean old path drawings
     routeLayersGroup.clearLayers();
     resetTracking();
@@ -602,9 +602,10 @@ function drawRoute(data) {
     setOriginMarker(data.origin_coords);
     setDestinationMarker(data.destination_coords);
 
-    // Set field values to titles
-    document.getElementById("origin").value = data.origin_name;
-    document.getElementById("destination").value = data.destination_name;
+    // Keep the user's searched/selected place keywords instead of overwriting with raw coordinates
+    const isCoordStr = (s) => /^-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?$/.test(String(s || '').trim());
+    document.getElementById("origin").value = (originLabel && !isCoordStr(originLabel)) ? originLabel : data.origin_name;
+    document.getElementById("destination").value = (destLabel && !isCoordStr(destLabel)) ? destLabel : data.destination_name;
 
     // Draw color-coded polylines per segment (proportional coordinate slicing)
     let remainingCoords = [...routeCoords];
